@@ -404,6 +404,20 @@ def test_reserve_uses_the_live_load_where_the_forecast_runs_out():
     assert d.house_reserve_kwh == pytest.approx(kwh / 0.85**0.5, abs=0.01)
 
 
+def test_reserve_counts_elapsed_time_across_a_dst_change():
+    # 2026-10-04 Sydney clocks jump 02:00 -> 03:00: 00:30-04:30 local is 3 elapsed hours.
+    # A 1 kW forecast covering them must give 3 kWh, with no live-load hour added
+    # (subtracting same-zone datetimes measures wall-clock time).  Copilot, PR #54.
+    from custom_components.grid_coordinator.price_window import _load_energy_kwh
+
+    now = datetime(2026, 10, 4, 0, 30, tzinfo=SYD)
+    horizon = datetime(2026, 10, 4, 4, 30, tzinfo=SYD)
+    utc = ZoneInfo("UTC")
+    forecast = _slots(now.astimezone(utc), [1000] * 18)  # 3 h of 10-minute slots
+    assert _load_energy_kwh(now, horizon, 5000.0, forecast) == pytest.approx(3.0)
+    assert _load_energy_kwh(now, horizon, 5000.0, ()) == pytest.approx(15.0)
+
+
 def test_load_forecast_parser_reads_emhass_forecasts():
     attrs = {"forecasts": [
         {"date": "2026-10-12T15:30:00+11:00", "mpc_load_power": "1537.0"},

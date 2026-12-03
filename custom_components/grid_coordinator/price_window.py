@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, replace
-from datetime import datetime, time, timedelta
+from datetime import UTC, datetime, time, timedelta
 
 ACTION_EXPORT = "export"
 ACTION_HOLD = "hold"
@@ -267,8 +267,11 @@ def _load_energy_kwh(
     now: datetime, horizon: datetime, live_w: float, forecast
 ) -> float:
     """House energy (kWh) from now to the horizon: the forecast where it has a slot,
-    the live load for the rest.  Negative loads count as zero.
+    the live load for the rest.  Negative loads count as zero.  Works in UTC: two
+    times in the same named zone subtract as wall-clock time, which is an hour out
+    across a daylight-saving change.
     """
+    now, horizon = now.astimezone(UTC), horizon.astimezone(UTC)
     if horizon <= now:
         return 0.0
     covered_s = 0.0
