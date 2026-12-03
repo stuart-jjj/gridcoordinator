@@ -13,7 +13,7 @@ Energy is kWh at the battery; power is W.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, time, timedelta
 
 ACTION_EXPORT = "export"
@@ -40,6 +40,9 @@ HOLD_CODES_PASSING_PLAN_CHARGE = frozenset(
 )
 
 _FLAGGED_STATUSES = ("potential", "spike")
+# Amber Express moves on to the next interval a moment before its boundary (13:59:59.07
+# on 2026-12-03); an interval starting this soon after now is taken as the current one.
+EARLY_START_TOLERANCE = timedelta(seconds=30)
 _EPS_KWH = 0.001
 
 
@@ -75,8 +78,11 @@ class PriceWindowSettings:
 @dataclass(frozen=True)
 class PriceWindowEnergy:
     usable_kwh: float      # above the SOC floors, every battery under control
-    house_load_w: float    # expected average house load to the reserve horizon
+    house_load_w: float    # house load (W) for any time the forecast does not cover
     at_soc_ceiling: bool   # True when no battery under control can take charge
+    # (start, end, watts) slots of a house load forecast, e.g. EMHASS's; see
+    # parse_load_forecast.  Empty: the reserve uses house_load_w all the way.
+    house_load_forecast: tuple[tuple[datetime, datetime, float], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -216,9 +222,66 @@ def parse_amber_express(feed_in_attrs, general_attrs, now: datetime) -> list[Pri
             )
         )
     intervals.sort(key=lambda interval: interval.start)
-    if not intervals or intervals[0].start > now:
+    if not intervals:
         return []
+    if intervals[0].start > now:
+        if intervals[0].start - now > EARLY_START_TOLERANCE:
+            return []
+        intervals[0] = replace(intervals[0], start=now)
     return intervals
+
+
+def parse_load_forecast(attrs) -> tuple[tuple[datetime, datetime, float], ...]:
+    """(start, end, watts) slots from an EMHASS-style `forecasts` attribute: a list of
+    {"date": <ISO time>, <any name>: <watts>}.  Each slot ends where the next begins;
+    the last one lasts as long as the one before it.  Unreadable entries are skipped,
+    and anything else gives an empty tuple.
+    """
+    rows = attrs.get("forecasts") if isinstance(attrs, dict) else None
+    if not isinstance(rows, (list, tuple)):
+        return ()
+    points: list[tuple[datetime, float | None]] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        start = _when(row.get("date"))
+        if start is None:
+            continue
+        values = [v for k, v in row.items() if k != "date"]
+        points.append((start, _price(values[0]) if len(values) == 1 else None))
+    points.sort(key=lambda point: point[0])
+    slots = []
+    for index, (start, watts) in enumerate(points):
+        if index + 1 < len(points):
+            end = points[index + 1][0]
+        elif index > 0:
+            end = start + (start - points[index - 1][0])
+        else:
+            continue
+        if watts is not None and end > start:
+            slots.append((start, end, watts))
+    return tuple(slots)
+
+
+def _load_energy_kwh(
+    now: datetime, horizon: datetime, live_w: float, forecast
+) -> float:
+    """House energy (kWh) from now to the horizon: the forecast where it has a slot,
+    the live load for the rest.  Negative loads count as zero.
+    """
+    if horizon <= now:
+        return 0.0
+    covered_s = 0.0
+    wh = 0.0
+    for start, end, watts in forecast:
+        a, b = max(start, now), min(end, horizon)
+        if b > a:
+            seconds = (b - a).total_seconds()
+            covered_s += seconds
+            wh += max(0.0, watts) * seconds / 3600
+    rest_s = max(0.0, (horizon - now).total_seconds() - covered_s)
+    wh += max(0.0, live_w) * rest_s / 3600
+    return wh / 1000
 
 
 # ── decision ──────────────────────────────────────────────────────────────────
@@ -280,8 +343,10 @@ def decide_price_window(
         basis = "forecast_margin"
     rte = min(1.0, max(0.05, settings.round_trip_efficiency))
     discharge_eff = math.sqrt(rte)
-    hours_to_horizon = max(0.0, (horizon - now).total_seconds() / 3600)
-    house_reserve = max(0.0, energy.house_load_w) / 1000 * hours_to_horizon / discharge_eff
+    house_reserve = (
+        _load_energy_kwh(now, horizon, energy.house_load_w, energy.house_load_forecast)
+        / discharge_eff
+    )
 
     # 3. Surplus.
     usable = max(0.0, energy.usable_kwh)

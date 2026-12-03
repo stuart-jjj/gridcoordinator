@@ -17,6 +17,7 @@ from custom_components.grid_coordinator.price_window import (
     decision_attributes,
     hold_with_plan_charge,
     parse_amber_express,
+    parse_load_forecast,
     split_setpoint,
     track_setpoint,
     window_setpoints,
@@ -86,6 +87,22 @@ def test_parser_covers_the_first_second_of_an_interval():
     feed = _attrs(_entry(T0, 5, 0.30, estimate=False))
     general = _attrs(_entry(T0, 5, 0.41, estimate=False))
     assert len(parse_amber_express(feed, general, T0)) == 1
+
+
+def test_parser_takes_an_interval_published_a_moment_early_as_current():
+    # 2026-12-03 13:59:59: Amber Express had already moved on to the 14:00 interval,
+    # so for one tick no interval covered now and the window stood down (data_stale).
+    feed = _attrs(_entry(T0, 5, 0.15, estimate=False))
+    general = _attrs(_entry(T0, 5, 0.55, estimate=False))
+    early = T0 - timedelta(seconds=1)
+    (interval,) = parse_amber_express(feed, general, early)
+    assert interval.start == early and interval.sell == 0.15
+
+
+def test_parser_does_not_stretch_an_interval_that_starts_well_after_now():
+    feed = _attrs(_entry(T0, 5, 0.15, estimate=False))
+    general = _attrs(_entry(T0, 5, 0.55, estimate=False))
+    assert parse_amber_express(feed, general, T0 - timedelta(minutes=2)) == []
 
 
 def test_parser_without_advanced_prediction_uses_the_price_as_its_high():
@@ -354,6 +371,56 @@ def test_unconfirmed_buy_price_is_judged_on_its_high_bound():
     # Predicted 28c but it could be $13: do not start charging until it is confirmed.
     assert _shortfall(0.28, confirmed=False, buy_high=13.0).code == "hold_charge_too_dear"
     assert _shortfall(0.28, confirmed=False, buy_high=0.30).action == ACTION_CHARGE
+
+
+# ── house reserve from a load forecast (2026-12-03) ───────────────────────────
+# The reserve used the live house load for hours ahead, so a kettle moved it by
+# kilowatt-hours and the decision flipped every few minutes.
+
+
+def _slots(start, watts, minutes=10):
+    return tuple(
+        (start + timedelta(minutes=minutes * i), start + timedelta(minutes=minutes * (i + 1)), w)
+        for i, w in enumerate(watts)
+    )
+
+
+def test_reserve_comes_from_the_load_forecast_not_the_live_load():
+    # 15:30:40 to the 17:50 horizon at a forecast 600 W; the live load reads 5 kW.
+    forecast = _slots(T0, [600] * 20)
+    energy = PriceWindowEnergy(usable_kwh=40, house_load_w=5000.0, at_soc_ceiling=False,
+                               house_load_forecast=forecast)
+    d = _decide(SPIKY, energy)
+    assert d.house_reserve_kwh == pytest.approx(0.6 * (139 + 1 / 3) / 60 / 0.85**0.5, abs=0.01)
+
+
+def test_reserve_uses_the_live_load_where_the_forecast_runs_out():
+    # Forecast 600 W for the first hour only; the rest of the way to 17:50 at the live 1 kW.
+    forecast = _slots(T0, [600] * 6)
+    energy = PriceWindowEnergy(usable_kwh=40, house_load_w=1000.0, at_soc_ceiling=False,
+                               house_load_forecast=forecast)
+    d = _decide(SPIKY, energy)
+    kwh = 0.6 * (60 - 2 / 3) / 60 + 1.0 * 80 / 60
+    assert d.house_reserve_kwh == pytest.approx(kwh / 0.85**0.5, abs=0.01)
+
+
+def test_load_forecast_parser_reads_emhass_forecasts():
+    attrs = {"forecasts": [
+        {"date": "2026-10-12T15:30:00+11:00", "mpc_load_power": "1537.0"},
+        {"date": "2026-10-12T15:40:00+11:00", "mpc_load_power": "1261.0"},
+        {"date": "2026-10-12T15:50:00+11:00", "mpc_load_power": "bad"},
+        {"date": "2026-10-12T16:00:00+11:00", "mpc_load_power": 900},
+    ]}
+    assert parse_load_forecast(attrs) == (
+        (T0, T0 + timedelta(minutes=10), 1537.0),
+        (T0 + timedelta(minutes=10), T0 + timedelta(minutes=20), 1261.0),
+        (T0 + timedelta(minutes=30), T0 + timedelta(minutes=40), 900.0),
+    )
+
+
+@pytest.mark.parametrize("attrs", [None, {}, {"forecasts": "x"}, {"forecasts": [{"date": "x"}]}])
+def test_load_forecast_parser_without_a_forecast_is_empty(attrs):
+    assert parse_load_forecast(attrs) == ()
 
 
 def test_reserve_until_clock_time_later_today():
