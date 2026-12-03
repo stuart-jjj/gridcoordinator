@@ -185,6 +185,7 @@ from .price_window import (
     hold_with_plan_charge,
     inactive,
     parse_amber_express,
+    parse_load_forecast,
     split_setpoint,
     track_setpoint,
     window_setpoints,
@@ -764,6 +765,11 @@ class GridCoordinator(DataUpdateCoordinator[CoordinatorData]):
         house_load = _float(hass, load, float("nan"))
         if not math.isfinite(house_load):
             return inactive(CODE_DATA_STALE, f"Expected house load {load} is unavailable.")
+        # A forecast on the load entity (EMHASS's `forecasts`) sets the reserve; the
+        # live reading only fills time it does not cover (2026-12-03: the live load
+        # times hours ahead swung the reserve by 20 kWh in minutes).
+        load_state = hass.states.get(load)
+        load_forecast = parse_load_forecast(getattr(load_state, "attributes", None))
 
         try:
             local_now = now.astimezone(ZoneInfo(str(hass.config.time_zone)))
@@ -776,7 +782,7 @@ class GridCoordinator(DataUpdateCoordinator[CoordinatorData]):
         decision = decide_price_window(
             intervals,
             local_now,
-            replace(energy, house_load_w=house_load),
+            replace(energy, house_load_w=house_load, house_load_forecast=load_forecast),
             PriceWindowLimits(
                 export_w=self._export_limit, charge_w=min(self._import_limit, max_charge)
             ),

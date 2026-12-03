@@ -294,6 +294,20 @@ def test_data_ten_minutes_old_is_still_used():
 # ── settings ──────────────────────────────────────────────────────────────────
 
 
+def test_house_reserve_follows_a_load_forecast_on_the_house_load_entity():
+    # EMHASS's sensor.mpc_load_power: state = this slot, `forecasts` = the slots ahead.
+    # The reserve integrates the forecast, so the live reading no longer swings it.
+    live = Rig().tick().price_window.house_reserve_kwh
+    rig = Rig()
+    now = datetime.now(UTC)
+    start = now.replace(minute=now.minute - now.minute % 10, second=0, microsecond=0)
+    slots = [{"date": (start + timedelta(minutes=10 * i)).isoformat(), "mpc_load_power": "100"}
+             for i in range(36)]
+    rig.states.set(LOAD, 5000, {"forecasts": slots})
+    reserve = rig.tick().price_window.house_reserve_kwh
+    assert 0 < reserve < live / 5
+
+
 def test_settings_accept_a_literal_or_a_helper_entity():
     # 64c now with nothing above $1 ahead: no window at the default threshold...
     rig = Rig(sell=(0.64, 0.70, 0.70))
