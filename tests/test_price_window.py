@@ -254,7 +254,7 @@ def test_tight_energy_keeps_it_for_intervals_that_could_spike():
     assert d.current_rank == 3
     # A qualifying interval is short, so the code reports why it is not charging,
     # and the sentence still says what the energy is being kept for.
-    assert d.code == "hold_charge_too_dear"
+    assert d.code == "hold_charge_uneconomic"
     assert "reserved for 2 intervals at $12.00 or more" in d.sentence
     assert "Not charging: buying at 75c" in d.sentence
 
@@ -299,7 +299,7 @@ def test_no_surplus_holds_and_says_the_reserve_took_it():
     d = _decide([_iv(0, 0.64, confirmed=True)] + SPIKY[2:], _energy(2.0))
     assert d.action == ACTION_HOLD and d.surplus_kwh == 0
     assert d.sentence.startswith("Holding: the house reserve to 17:50 (2.5 kWh) takes all 2.0 kWh usable.")
-    assert d.code == "hold_charge_too_dear"  # spikes are unserved and 75c is too dear to buy
+    assert d.code == "hold_charge_uneconomic"  # spikes are unserved; buying at 75c is not worth it
 
 
 def test_no_surplus_with_nothing_unserved_reports_no_surplus():
@@ -343,14 +343,14 @@ def test_shortfall_with_a_cheap_buy_price_charges():
 def test_shortfall_with_a_dear_buy_price_holds():
     # 0.60 / 0.85 * 1.5 = 1.06 > 1.00 predicted
     d = _shortfall(0.60, predicted=1.00)
-    assert (d.action, d.code) == (ACTION_HOLD, "hold_charge_too_dear")
+    assert (d.action, d.code) == (ACTION_HOLD, "hold_charge_uneconomic")
     # 0.56 / 0.85 * 1.5 = 0.988 <= 1.00
     assert _shortfall(0.56, predicted=1.00).action == ACTION_CHARGE
 
 
 def test_charge_rule_uses_the_predicted_price_not_the_high_bound():
     # Predicted 40c with a $12 high bound: buying at 28c (49c effective) is not worth it.
-    assert _shortfall(0.28, predicted=0.40).code == "hold_charge_too_dear"
+    assert _shortfall(0.28, predicted=0.40).code == "hold_charge_uneconomic"
 
 
 def test_maximum_charge_buy_price_overrides_the_formula():
@@ -369,7 +369,7 @@ def test_full_batteries_hold_instead_of_charging():
 
 def test_unconfirmed_buy_price_is_judged_on_its_high_bound():
     # Predicted 28c but it could be $13: do not start charging until it is confirmed.
-    assert _shortfall(0.28, confirmed=False, buy_high=13.0).code == "hold_charge_too_dear"
+    assert _shortfall(0.28, confirmed=False, buy_high=13.0).code == "hold_charge_uneconomic"
     assert _shortfall(0.28, confirmed=False, buy_high=0.30).action == ACTION_CHARGE
 
 
@@ -474,10 +474,10 @@ def test_attributes_carry_the_sentence_and_the_working():
         "start": T0.isoformat(),
         "price": 10.48,
         "basis": "confirmed",
-        "qualifies": True,
+        "spike_possible": True,
         "allocated_kwh": d.intervals[0].allocated_kwh,
     }
-    assert [row["qualifies"] for row in attrs["intervals"]] == [True, False, True, True]
+    assert [row["spike_possible"] for row in attrs["intervals"]] == [True, False, True, True]
     assert attrs["shadow"] is False and attrs["would_command_w"] == -10000.0
 
 
@@ -707,7 +707,12 @@ def test_tracking_closes_the_whole_gap_when_the_readings_agree():
 _HOLD = dict(grid_uncontrolled=800.0, import_limit=12000.0, headroom_reserve=0.0, max_charge=12600.0)
 
 
-@pytest.mark.parametrize("code", ["hold_below_min_price", "hold_outranked", "hold_no_surplus"])
+# hold_charge_uneconomic (2026-12-04): the window's own sum says buying is not worth it
+# for the spikes it can see, but EMHASS may be charging for a sale after the window or
+# an SOC target. Only the maximum charge buy price (hold_charge_too_dear) stops it.
+@pytest.mark.parametrize(
+    "code", ["hold_below_min_price", "hold_outranked", "hold_no_surplus", "hold_charge_uneconomic"]
+)
 def test_hold_charges_as_hard_as_the_plan(code):
     # House 800 W, the batteries carrying it; the plan charges 6 kW, importing 6.8 kW.
     assert hold_with_plan_charge(

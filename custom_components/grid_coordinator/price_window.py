@@ -30,13 +30,17 @@ CODE_HOLD_BELOW_MIN_PRICE = "hold_below_min_price"
 CODE_HOLD_OUTRANKED = "hold_outranked"
 CODE_HOLD_NO_SURPLUS = "hold_no_surplus"
 CODE_HOLD_CHARGE_TOO_DEAR = "hold_charge_too_dear"
+CODE_HOLD_CHARGE_UNECONOMIC = "hold_charge_uneconomic"
 CODE_HOLD_SOC_CEILING = "hold_soc_ceiling"
 CODE_CHARGE_SHORTFALL = "charge_shortfall"
 
 # Holds that keep the batteries for a spike but have no reason to stop the EMHASS plan
-# charging them.  A hold for dear buying or full batteries rules charging out.
+# charging them.  Only buying over the maximum charge buy price (or with that setting
+# unreadable) and full batteries rule charging out.  hold_charge_uneconomic passes since
+# 2026-12-04: the window's sum weighs only the spikes it can see, and it stopped EMHASS
+# charging toward an SOC target for a sale after the window.
 HOLD_CODES_PASSING_PLAN_CHARGE = frozenset(
-    {CODE_HOLD_BELOW_MIN_PRICE, CODE_HOLD_OUTRANKED, CODE_HOLD_NO_SURPLUS}
+    {CODE_HOLD_BELOW_MIN_PRICE, CODE_HOLD_OUTRANKED, CODE_HOLD_NO_SURPLUS, CODE_HOLD_CHARGE_UNECONOMIC}
 )
 
 _FLAGGED_STATUSES = ("potential", "spike")
@@ -99,7 +103,9 @@ class IntervalRow:
     end: datetime
     price: float          # the ranking price
     basis: str            # "confirmed", "high" or "predicted"
-    qualifies: bool
+    # could reach the spike threshold (or Amber flags it): it sets how long the window
+    # lasts, not whether it is sold into; allocated_kwh says that
+    spike_possible: bool
     allocated_kwh: float
 
 
@@ -404,7 +410,7 @@ def decide_price_window(
             end=interval.end,
             price=ranking_price(interval),
             basis=basis_of(interval),
-            qualifies=interval.start in qualifying_starts,
+            spike_possible=interval.start in qualifying_starts,
             allocated_kwh=round(allocated.get(interval.start, 0.0), 3),
         )
         for interval in in_window
@@ -498,7 +504,7 @@ def decide_price_window(
                 f"{_money(settings.max_charge_buy_price)} maximum charge buy price; {situation}."
             )
         elif effective > cheapest.sell:
-            code = CODE_HOLD_CHARGE_TOO_DEAR
+            code = CODE_HOLD_CHARGE_UNECONOMIC
             sentence += (
                 f" Not charging: buying at {_money(buy)} costs {_money(effective)} after "
                 f"losses and margin; {situation}."
@@ -546,7 +552,7 @@ def decision_attributes(decision: PriceWindowDecision) -> dict:
                 "start": row.start.isoformat(),
                 "price": round(row.price, 4),
                 "basis": row.basis,
-                "qualifies": row.qualifies,
+                "spike_possible": row.spike_possible,
                 "allocated_kwh": row.allocated_kwh,
             }
             for row in decision.intervals
