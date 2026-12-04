@@ -116,6 +116,7 @@
           "entity_solax_soc": "Solax battery SOC sensor (optional)",
           "entity_solax_soc_min": "Solax SOC minimum limit (entity or fixed value)",
           "entity_solax_soc_max": "Solax SOC maximum limit (entity or fixed value)",
+          "entity_solax_battery_power": "Solax battery power sensor (optional)",
           "entity_solax_rc_power_control": "Remote control power mode (select entity)",
           "entity_solax_rc_active_power": "Remote control active power setpoint (number entity)",
           "entity_solax_rc_autorepeat_duration": "Remote control autorepeat duration (number entity)",
@@ -126,6 +127,7 @@
           "entity_solax_soc": "E.g. sensor.solax_battery_capacity. Leave blank to disable Solax coordination.",
           "entity_solax_soc_min": "Solax will not discharge below this SOC. Enter an entity ID (e.g. number.solax_selfuse_discharge_min_soc) or a fixed integer (e.g. 20).",
           "entity_solax_soc_max": "Solax will not charge above this SOC. Enter an entity ID (e.g. number.solax_battery_charge_upper_soc) or a fixed integer (e.g. 95).",
+          "entity_solax_battery_power": "Sensor reading the Solax battery power in W, positive while charging (e.g. sensor.solax_modbus_solax_battery_power_charge). The price window uses it to see that the Solax has reached its command. Blank = not used.",
           "entity_solax_rc_power_control": "Select entity with 'Disabled' / 'Enabled Power Control' options. E.g. select.solax_remotecontrol_power_control",
           "entity_solax_rc_active_power": "Signed power setpoint in W. Solax convention: negative = discharge. E.g. number.solax_remotecontrol_active_power",
           "entity_solax_rc_autorepeat_duration": "Seconds the command stays active before the inverter reverts. E.g. number.solax_remotecontrol_autorepeat_duration",
@@ -149,7 +151,8 @@
           "price_window_min_sell_price": "Minimum sell price ($/kWh)",
           "price_window_charge_ratio": "Charge ratio",
           "price_window_max_charge_buy_price": "Maximum charge buy price ($/kWh)",
-          "price_window_round_trip_efficiency": "Round-trip efficiency"
+          "price_window_round_trip_efficiency": "Round-trip efficiency",
+          "price_window_charge_below_buy_price": "Charge at or below buy price ($/kWh)"
         },
         "data_description": {
           "entity_price_window_enable": "input_boolean, switch or template binary_sensor. The price window runs only while this is 'on'. Blank = off.",
@@ -164,7 +167,8 @@
           "price_window_min_sell_price": "Never export below this price while a window is active.",
           "price_window_charge_ratio": "Charge from the grid only when the predicted spike price is at least this many times the buy price after round-trip losses.",
           "price_window_max_charge_buy_price": "Optional. Never charge from the grid above this buy price, whatever the formula says. Blank = formula only.",
-          "price_window_round_trip_efficiency": "Fraction of bought energy that comes back out (0.85 = 85%). Match the EMHASS efficiencies."
+          "price_window_round_trip_efficiency": "Fraction of bought energy that comes back out (0.85 = 85%). Match the EMHASS efficiencies.",
+          "price_window_charge_below_buy_price": "Optional. While the confirmed buy price is at or under this, charge both batteries as hard as the import limit allows, spike or not (default -0.05). Blank = off."
         }
       }
     },
@@ -298,6 +302,7 @@
           "entity_solax_soc": "Solax battery SOC sensor (optional)",
           "entity_solax_soc_min": "Solax SOC minimum limit (entity or fixed value)",
           "entity_solax_soc_max": "Solax SOC maximum limit (entity or fixed value)",
+          "entity_solax_battery_power": "Solax battery power sensor (optional)",
           "entity_solax_rc_power_control": "Remote control power mode (select entity)",
           "entity_solax_rc_active_power": "Remote control active power setpoint (number entity)",
           "entity_solax_rc_autorepeat_duration": "Remote control autorepeat duration (number entity)",
@@ -308,6 +313,7 @@
           "entity_solax_soc": "E.g. sensor.solax_battery_capacity. Leave blank to disable Solax coordination.",
           "entity_solax_soc_min": "Solax will not discharge below this SOC. Enter an entity ID or a fixed integer (e.g. 20).",
           "entity_solax_soc_max": "Solax will not charge above this SOC. Enter an entity ID or a fixed integer (e.g. 95).",
+          "entity_solax_battery_power": "Sensor reading the Solax battery power in W, positive while charging (e.g. sensor.solax_modbus_solax_battery_power_charge). The price window uses it to see that the Solax has reached its command. Blank = not used.",
           "entity_solax_rc_power_control": "Select entity: 'Disabled' / 'Enabled Power Control'.",
           "entity_solax_rc_active_power": "Signed power setpoint (negative = discharge in Solax convention).",
           "entity_solax_rc_autorepeat_duration": "Seconds the command stays active before the inverter reverts.",
@@ -331,7 +337,8 @@
           "price_window_min_sell_price": "Minimum sell price ($/kWh)",
           "price_window_charge_ratio": "Charge ratio",
           "price_window_max_charge_buy_price": "Maximum charge buy price ($/kWh)",
-          "price_window_round_trip_efficiency": "Round-trip efficiency"
+          "price_window_round_trip_efficiency": "Round-trip efficiency",
+          "price_window_charge_below_buy_price": "Charge at or below buy price ($/kWh)"
         },
         "data_description": {
           "entity_price_window_enable": "input_boolean, switch or template binary_sensor. The price window runs only while this is 'on'. Blank = off.",
@@ -346,7 +353,8 @@
           "price_window_min_sell_price": "Never export below this price while a window is active.",
           "price_window_charge_ratio": "Charge from the grid only when the predicted spike price is at least this many times the buy price after round-trip losses.",
           "price_window_max_charge_buy_price": "Optional. Never charge from the grid above this buy price, whatever the formula says. Blank = formula only.",
-          "price_window_round_trip_efficiency": "Fraction of bought energy that comes back out (0.85 = 85%). Match the EMHASS efficiencies."
+          "price_window_round_trip_efficiency": "Fraction of bought energy that comes back out (0.85 = 85%). Match the EMHASS efficiencies.",
+          "price_window_charge_below_buy_price": "Optional. While the confirmed buy price is at or under this, charge both batteries as hard as the import limit allows, spike or not (default -0.05). Blank = off."
         }
       }
     }
