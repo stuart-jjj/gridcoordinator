@@ -498,6 +498,22 @@ def test_hold_for_dear_buying_still_blocks_the_plan_charge():
     assert data.price_window.plan_charge_blocked_w == 6000
 
 
+def test_hold_when_buying_is_not_worth_it_for_the_spike_lets_the_plan_charge():
+    # 2026-12-04: buying at 19c was not worth it for the one spike the window could see,
+    # and that hold stopped EMHASS charging toward 100% by 3 pm for a 44-60c evening sale.
+    rig = Rig(sell=(0.17, 0.40, 0.40), high=12.0)  # buying at 28c costs 49c; predicted 40c
+    rig.states.set(E[CONF_ENTITY_VOLTX_SOC], 21)
+    rig.states.set(E[CONF_ENTITY_SOLAX_SOC], 21)
+    _plan_charge(rig)
+    data = rig.tick()
+    assert data.price_window.code == "hold_charge_uneconomic"
+    assert data.mode == CoordinatorMode.PRICE_WINDOW_HOLD
+    assert data.grid_target == 6800
+    assert data.voltx_command + data.solax_command == pytest.approx(-6000, abs=2)
+    assert data.price_window.plan_charge_passed_w == pytest.approx(6000, abs=2)
+    assert data.price_window.plan_charge_blocked_w == 0
+
+
 def test_hold_ignores_a_stale_plan_charge():
     rig = Rig(sell=(0.17, 10.0, 10.0), high=12.0)
     _plan_charge(rig, age_s=3600)

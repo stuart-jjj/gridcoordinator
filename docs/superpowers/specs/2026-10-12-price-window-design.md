@@ -258,14 +258,21 @@ three layers.
 | `hold_below_min_price` | Current price is under the minimum sell price |
 | `hold_outranked` | Surplus is reserved for higher-priced intervals |
 | `hold_no_surplus` | The house reserve takes all usable energy |
-| `hold_charge_too_dear` | Shortfall exists, but the buy price fails the charge rule or exceeds the maximum charge buy price |
+| `hold_charge_too_dear` | Shortfall exists, but the buy price exceeds the maximum charge buy price, or that setting cannot be read |
+| `hold_charge_uneconomic` | Shortfall exists, but the buy price fails the charge rule (split from `hold_charge_too_dear` 2026-12-04) |
 | `hold_soc_ceiling` | Shortfall exists and the charge rule passes, but the batteries are full |
 | `charge_shortfall` | Qualifying intervals unserved and the charge rule passes |
 
 Hold codes are checked in this order: `hold_no_surplus`,
 `hold_below_min_price`, `hold_outranked`; then, only if a qualifying interval
-is unserved, `hold_soc_ceiling` or `hold_charge_too_dear` replaces it. The
-sentence then keeps the first reason and adds why it is not charging.
+is unserved, `hold_charge_too_dear`, `hold_charge_uneconomic` or `hold_soc_ceiling`
+replaces it. The sentence then keeps the first reason and adds why it is not charging.
+
+A hold still lets a fresh EMHASS charge plan through (ADO 333), except under
+`hold_charge_too_dear` and `hold_soc_ceiling`. `hold_charge_uneconomic` lets it
+through since 2026-12-04: the charge rule weighs only the spikes inside the window,
+and it stopped EMHASS charging toward 100% by 15:00 for a 44-60c sale after the
+window. The maximum charge buy price is the limit on what that charge may cost.
 
 **2. Sentence** (attribute `reason`), with the figures, for example:
 
@@ -283,7 +290,9 @@ sentence then keeps the first reason and adds why it is not charging.
 - `usable_kwh`, `house_reserve_kwh`, `surplus_kwh`, `shortfall_kwh`
 - `current_sell`, `current_buy`, `current_confirmed`, `current_rank`
 - `intervals`: one row per interval in the window with start, ranking price,
-  basis (`confirmed`, `high` or `predicted`), `qualifies`, and allocated kWh
+  basis (`confirmed`, `high` or `predicted`), `spike_possible` (the interval
+  qualifies: it could reach the spike threshold, so it sets how long the window
+  lasts; whether it is sold into is its allocated kWh), and allocated kWh
 - `shadow` and, in shadow mode, `would_command_w`
 
 The `intervals` attribute is limited to the window, so it stays small, and it
