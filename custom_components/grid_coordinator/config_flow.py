@@ -18,6 +18,7 @@ from .const import (
     CONF_ENTITY_MON_LOAD_1,
     CONF_ENTITY_SOC_MAX,
     CONF_ENTITY_SOC_MIN,
+    CONF_ENTITY_SOLAX_BATTERY_POWER,
     CONF_ENTITY_SOLAX_CAPACITY,
     CONF_ENTITY_SOLAX_CONTROL_ENABLE,
     CONF_ENTITY_SOLAX_EXPORT_DURATION,
@@ -264,6 +265,7 @@ def _solax_schema(defaults: dict) -> vol.Schema:
             vol.Optional(CONF_ENTITY_SOLAX_CAPACITY, default=defaults.get(CONF_ENTITY_SOLAX_CAPACITY, ENTITY_ID_DEFAULTS[CONF_ENTITY_SOLAX_CAPACITY])): _TEXT,
             vol.Optional(CONF_ENTITY_SOLAX_SOC_MIN, default=defaults.get(CONF_ENTITY_SOLAX_SOC_MIN, ENTITY_ID_DEFAULTS[CONF_ENTITY_SOLAX_SOC_MIN])): _TEXT,
             vol.Optional(CONF_ENTITY_SOLAX_SOC_MAX, default=defaults.get(CONF_ENTITY_SOLAX_SOC_MAX, ENTITY_ID_DEFAULTS[CONF_ENTITY_SOLAX_SOC_MAX])): _TEXT,
+            vol.Optional(CONF_ENTITY_SOLAX_BATTERY_POWER, default=defaults.get(CONF_ENTITY_SOLAX_BATTERY_POWER, ENTITY_ID_DEFAULTS[CONF_ENTITY_SOLAX_BATTERY_POWER])): _TEXT,
             vol.Optional(CONF_ENTITY_SOLAX_RC_POWER_CONTROL, default=defaults.get(CONF_ENTITY_SOLAX_RC_POWER_CONTROL, ENTITY_ID_DEFAULTS[CONF_ENTITY_SOLAX_RC_POWER_CONTROL])): _TEXT,
             vol.Optional(CONF_ENTITY_SOLAX_RC_ACTIVE_POWER, default=defaults.get(CONF_ENTITY_SOLAX_RC_ACTIVE_POWER, ENTITY_ID_DEFAULTS[CONF_ENTITY_SOLAX_RC_ACTIVE_POWER])): _TEXT,
             vol.Optional(CONF_ENTITY_SOLAX_RC_AUTOREPEAT_DURATION, default=defaults.get(CONF_ENTITY_SOLAX_RC_AUTOREPEAT_DURATION, ENTITY_ID_DEFAULTS[CONF_ENTITY_SOLAX_RC_AUTOREPEAT_DURATION])): _TEXT,
@@ -527,6 +529,11 @@ class GridCoordinatorOptionsFlowHandler(OptionsFlow):
         # Optional per-battery control switch (not in the entity-ID default maps; blank = on).
         solax_defaults[CONF_ENTITY_SOLAX_CONTROL_ENABLE] = self._current(
             CONF_ENTITY_SOLAX_CONTROL_ENABLE, ""
+        )
+        # The Solax power reading has no simulated entity; blank in testing mode.
+        solax_defaults[CONF_ENTITY_SOLAX_BATTERY_POWER] = self._current(
+            CONF_ENTITY_SOLAX_BATTERY_POWER,
+            "" if test_mode else ENTITY_ID_DEFAULTS[CONF_ENTITY_SOLAX_BATTERY_POWER],
         )
 
         return self.async_show_form(

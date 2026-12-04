@@ -86,6 +86,7 @@ CONF_PW_MIN_SELL_PRICE = "price_window_min_sell_price"
 CONF_PW_CHARGE_RATIO = "price_window_charge_ratio"
 CONF_PW_MAX_CHARGE_BUY_PRICE = "price_window_max_charge_buy_price"
 CONF_PW_ROUND_TRIP_EFFICIENCY = "price_window_round_trip_efficiency"
+CONF_PW_CHARGE_BELOW_BUY_PRICE = "price_window_charge_below_buy_price"
 
 DEFAULT_PW_SPIKE_THRESHOLD = 1.00        # $/kWh — feed-in high bound that marks a possible spike
 DEFAULT_PW_LOOKAHEAD_HOURS = 4.0         # h — how far ahead a possible spike opens the window
@@ -93,6 +94,7 @@ DEFAULT_PW_RESERVE_MARGIN_HOURS = 2.0    # h — house reserve runs this long pa
 DEFAULT_PW_MIN_SELL_PRICE = 0.30         # $/kWh — never export below this inside a window
 DEFAULT_PW_CHARGE_RATIO = 1.5            # required margin of predicted sell over effective buy cost
 DEFAULT_PW_ROUND_TRIP_EFFICIENCY = 0.85  # fraction — matches the EMHASS add-on's ~85%
+DEFAULT_PW_CHARGE_BELOW_BUY_PRICE = -0.05  # $/kWh — charge flat out at or under this buy price
 PRICE_WINDOW_STALE_MINUTES = 10          # Amber Express data older than this → stand down
 # Price window settle bookkeeping.  A battery command "stands" while it stays within the
 # tolerance.  The meter is believed MIN ticks after the commands last moved; a command is
@@ -125,6 +127,7 @@ PRICE_WINDOW_FIELDS: dict[str, str] = {
     CONF_PW_CHARGE_RATIO: str(DEFAULT_PW_CHARGE_RATIO),
     CONF_PW_MAX_CHARGE_BUY_PRICE: "",
     CONF_PW_ROUND_TRIP_EFFICIENCY: str(DEFAULT_PW_ROUND_TRIP_EFFICIENCY),
+    CONF_PW_CHARGE_BELOW_BUY_PRICE: str(DEFAULT_PW_CHARGE_BELOW_BUY_PRICE),
 }
 
 # ── Defaults ──────────────────────────────────────────────────────────────────
@@ -202,6 +205,7 @@ CONF_ENTITY_SOLAX_CAPACITY = "entity_solax_capacity"
 CONF_ENTITY_SOLAX_SOC = "entity_solax_soc"
 CONF_ENTITY_SOLAX_SOC_MIN = "entity_solax_soc_min"
 CONF_ENTITY_SOLAX_SOC_MAX = "entity_solax_soc_max"
+CONF_ENTITY_SOLAX_BATTERY_POWER = "entity_solax_battery_power"
 CONF_ENTITY_SOLAX_RC_POWER_CONTROL = "entity_solax_rc_power_control"
 CONF_ENTITY_SOLAX_RC_ACTIVE_POWER = "entity_solax_rc_active_power"
 CONF_ENTITY_SOLAX_RC_AUTOREPEAT_DURATION = "entity_solax_rc_autorepeat_duration"
@@ -239,6 +243,7 @@ ENTITY_SOLAX_CAPACITY = "input_number.solax_plant_rated_energy_capacity"        
 ENTITY_SOLAX_SOC = "sensor.solax_battery_capacity"
 ENTITY_SOLAX_SOC_MIN = "number.solax_selfuse_discharge_min_soc"
 ENTITY_SOLAX_SOC_MAX = "number.solax_battery_charge_upper_soc"
+ENTITY_SOLAX_BATTERY_POWER = "sensor.solax_modbus_solax_battery_power_charge"  # W, + = CHARGING
 ENTITY_SOLAX_RC_POWER_CONTROL = "select.solax_remotecontrol_power_control"
 ENTITY_SOLAX_RC_ACTIVE_POWER = "number.solax_remotecontrol_active_power"
 ENTITY_SOLAX_RC_AUTOREPEAT_DURATION = "number.solax_remotecontrol_autorepeat_duration"
@@ -287,6 +292,7 @@ ENTITY_ID_DEFAULTS: dict[str, str] = {
     CONF_ENTITY_SOLAX_SOC: ENTITY_SOLAX_SOC,
     CONF_ENTITY_SOLAX_SOC_MIN: ENTITY_SOLAX_SOC_MIN,
     CONF_ENTITY_SOLAX_SOC_MAX: ENTITY_SOLAX_SOC_MAX,
+    CONF_ENTITY_SOLAX_BATTERY_POWER: ENTITY_SOLAX_BATTERY_POWER,
     CONF_ENTITY_SOLAX_RC_POWER_CONTROL: ENTITY_SOLAX_RC_POWER_CONTROL,
     CONF_ENTITY_SOLAX_RC_ACTIVE_POWER: ENTITY_SOLAX_RC_ACTIVE_POWER,
     CONF_ENTITY_SOLAX_RC_AUTOREPEAT_DURATION: ENTITY_SOLAX_RC_AUTOREPEAT_DURATION,

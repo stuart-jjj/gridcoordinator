@@ -27,6 +27,7 @@ from custom_components.grid_coordinator.const import (
     CONF_ENTITY_PW_SHADOW,
     CONF_ENTITY_SOC_MAX,
     CONF_ENTITY_SOC_MIN,
+    CONF_ENTITY_SOLAX_BATTERY_POWER,
     CONF_ENTITY_SOLAX_CAPACITY,
     CONF_ENTITY_SOLAX_SOC,
     CONF_ENTITY_SOLAX_SOC_MAX,
@@ -37,6 +38,7 @@ from custom_components.grid_coordinator.const import (
     CONF_ENTITY_VOLTX_MAX_CHARGE,
     CONF_ENTITY_VOLTX_MAX_DISCHARGE,
     CONF_ENTITY_VOLTX_SOC,
+    CONF_PW_CHARGE_BELOW_BUY_PRICE,
     CONF_PW_MAX_CHARGE_BUY_PRICE,
     CONF_PW_RESERVE_UNTIL,
     CONF_PW_SPIKE_THRESHOLD,
@@ -575,6 +577,86 @@ def test_maximum_charge_buy_price_from_a_helper_entity_blocks_charging():
     assert data.grid_target == 0
 
 
+# ── negative price charge ─────────────────────────────────────────────────────
+
+
+def _negative_rig(**kwargs):
+    """2026-12-04 17:40: buying at -76c, selling at -$1.05, no shortfall to charge for."""
+    return Rig(sell=(-1.05, 0.10, 0.10), buy=(-0.76, 0.20, 0.20), **kwargs)
+
+
+def test_negative_buy_price_charges_as_hard_as_the_import_limit_allows():
+    rig = _negative_rig()  # the setting's default: -5c
+    data = rig.tick()
+    assert data.price_window.code == "charge_negative_price"
+    assert data.mode == CoordinatorMode.PRICE_WINDOW_CHARGE
+    # 12 kW import limit less the 800 W house; the batteries could take 12.6 kW.
+    assert data.voltx_command + data.solax_command == pytest.approx(-11200, abs=2)
+
+
+def test_negative_price_threshold_from_a_helper_entity():
+    rig = _negative_rig(options={CONF_PW_CHARGE_BELOW_BUY_PRICE: "input_number.charge_below"})
+    rig.states.set("input_number.charge_below", -0.80)  # -76c is not low enough
+    assert rig.tick().price_window.code != "charge_negative_price"
+    rig.states.set("input_number.charge_below", -0.50)
+    assert rig.tick().price_window.code == "charge_negative_price"
+
+
+@pytest.mark.parametrize("setting", ["", "input_number.charge_below"])
+def test_negative_price_rule_is_off_when_blank_or_unreadable(setting):
+    rig = _negative_rig(options={CONF_PW_CHARGE_BELOW_BUY_PRICE: setting})
+    rig.states.set("input_number.charge_below", "unavailable")
+    assert rig.tick().price_window.code == "no_window"
+
+
+def test_a_small_import_overshoot_trims_the_charge_not_the_whole_solax():
+    # 2026-12-04 16:31:20: the meter read 93 W over the import limit, the Voltx took
+    # the cut and reported import_ceiling, and that zeroed the Solax's 3 kW charge.
+    rig = _short_rig()
+    data = rig.tick()
+    voltx, solax = data.voltx_command, data.solax_command
+    assert solax < -1000
+    _grid(rig, 12093, voltx_power=voltx)
+    data = rig.tick()
+    # Trimmed by about the excess (the Voltx's clamp allows for the Solax as it was,
+    # and the Solax's share eases a few watts as well), never by the Solax's charge.
+    cut = (data.voltx_command + data.solax_command) - (voltx + solax)
+    assert 93 - 2 <= cut <= 93 + 50
+    assert data.solax_command == pytest.approx(solax, abs=100)
+
+
+def test_charge_closes_a_gap_at_once_when_the_solax_reads_what_it_was_told():
+    # 2026-12-04 16:31-16:33: the Solax reached each command within 2 s, but with no
+    # reading of it the controller allowed for it still being on its way for a minute
+    # and raised the charge in small steps.
+    rig = _short_rig()
+    data = rig.tick()
+    total = data.voltx_command + data.solax_command
+    assert total == pytest.approx(-11200, abs=2)
+
+    def show(grid):
+        _grid(rig, grid, voltx_power=data.voltx_command)
+        # The Solax sensor reads + while charging.
+        rig.states.set(E[CONF_ENTITY_SOLAX_BATTERY_POWER], -data.solax_command)
+
+    for _ in range(3):  # the house now leaves 1 kW of the import limit unused
+        show(11000)
+        data = rig.tick()  # two ticks for the commands to stand, then the step
+    assert data.voltx_command + data.solax_command == pytest.approx(total - 1000, abs=2)
+
+
+def test_a_solax_reading_that_disagrees_keeps_the_cautious_step():
+    rig = _short_rig()
+    data = rig.tick()
+    total = data.voltx_command + data.solax_command
+    for _ in range(3):
+        _grid(rig, 11000, voltx_power=data.voltx_command)
+        rig.states.set(E[CONF_ENTITY_SOLAX_BATTERY_POWER], 0)  # not charging yet
+        data = rig.tick()
+    # The Solax's 1.9 kW charge may still arrive, more than the 1 kW gap: nothing more is asked.
+    assert data.voltx_command + data.solax_command == pytest.approx(total, abs=2)
+
+
 # ── review fixes ──────────────────────────────────────────────────────────────
 
 
@@ -714,15 +796,16 @@ def _closed_loop(rig, script, *, voltx_delay, solax_delay, meter_lag, shortfall=
     `script` lists the prices for each tick.  The Voltx reaches a command
     `voltx_delay` ticks after it is written and delivers `shortfall` W less than a
     discharge command; in the native handoff it carries the house.  The meter and the
-    Voltx power reading show the state `meter_lag` ticks ago.  Returns the true grid
-    power after each tick.
+    Voltx and Solax power readings show the state `meter_lag` ticks ago.  Returns the
+    true grid power after each tick.
     """
-    voltx_cmds, solax_cmds, truth = [0.0], [0.0], [(HOUSE, 0.0)]
+    voltx_cmds, solax_cmds, truth = [0.0], [0.0], [(HOUSE, 0.0, 0.0)]
     grids = []
     for prices in script:
         rig.prices(prices, high=12.0 if prices is HOLD_PRICES else None)
-        seen_grid, seen_voltx = truth[max(0, len(truth) - 1 - meter_lag)]
+        seen_grid, seen_voltx, seen_solax = truth[max(0, len(truth) - 1 - meter_lag)]
         _grid(rig, seen_grid, voltx_power=seen_voltx)
+        rig.states.set(E[CONF_ENTITY_SOLAX_BATTERY_POWER], -seen_solax)  # + = charging
         data = rig.tick()
         voltx_cmds.append(None if rig.c._sc_state.active else data.voltx_command)
         solax_cmds.append(data.solax_command)
@@ -732,7 +815,7 @@ def _closed_loop(rig, script, *, voltx_delay, solax_delay, meter_lag, shortfall=
             voltx = HOUSE - solax  # native self-consumption
         else:
             voltx = asked - shortfall if asked > shortfall else asked
-        truth.append((HOUSE - voltx - solax, voltx))
+        truth.append((HOUSE - voltx - solax, voltx, solax))
         grids.append(truth[-1][0])
     return grids
 
@@ -765,11 +848,13 @@ def test_export_hold_export_never_passes_the_limit(voltx_delay, meter_lag, hold_
 
 
 @pytest.mark.parametrize("voltx_delay", [0, 1, 3])
+@pytest.mark.parametrize("solax_delay", [0, 1, 2])
 @pytest.mark.parametrize("meter_lag", [0, 1, 2])
-def test_charge_never_passes_the_import_limit(voltx_delay, meter_lag):
+def test_charge_never_passes_the_import_limit(voltx_delay, solax_delay, meter_lag):
     rig = _short_rig()
     grids = _closed_loop(
-        rig, [(0.17, 9.80, 10.20)] * 12, voltx_delay=voltx_delay, solax_delay=1, meter_lag=meter_lag,
+        rig, [(0.17, 9.80, 10.20)] * 12,
+        voltx_delay=voltx_delay, solax_delay=solax_delay, meter_lag=meter_lag,
     )
     assert max(grids) <= 12000 + 20
     assert grids[-1] == pytest.approx(12000, abs=100)

@@ -340,6 +340,56 @@ def test_shortfall_with_a_cheap_buy_price_charges():
     assert "buying at 28c" in d.sentence and "cheapest predicted $9.80" in d.sentence
 
 
+# ── negative price charge ─────────────────────────────────────────────────────
+
+NEGATIVE = PriceWindowSettings(charge_below_buy_price=-0.05)
+
+
+def test_confirmed_buy_price_at_or_under_the_threshold_charges_inside_a_window():
+    # 2026-12-04 17:40: buying at -76c, selling at -$1.05, a 33 kWh surplus over the
+    # spikes ahead, so no shortfall: the window held and the batteries carried the house.
+    intervals = [_iv(0, -1.0485, buy=-0.763, confirmed=True), _iv(5, 1.07, high=1.5)]
+    d = _decide(intervals, _energy(40), NEGATIVE)
+    assert (d.action, d.code) == (ACTION_CHARGE, "charge_negative_price")
+    assert d.would_command_w == 12000.0
+    assert "-76c" in d.sentence and "-5c" in d.sentence
+
+
+def test_negative_price_charges_without_a_spike_window():
+    intervals = [_iv(0, -0.20, buy=-0.06, confirmed=True), _iv(5, 0.10, high=0.20)]
+    d = _decide(intervals, _energy(40), NEGATIVE)
+    assert (d.action, d.code) == (ACTION_CHARGE, "charge_negative_price")
+    assert d.window_end == intervals[0].end
+    # Exactly at the threshold counts.
+    at = [_iv(0, -0.20, buy=-0.05, confirmed=True)]
+    assert _decide(at, _energy(40), NEGATIVE).code == "charge_negative_price"
+
+
+def test_buy_price_over_the_threshold_is_not_a_negative_price_charge():
+    intervals = [_iv(0, -0.20, buy=-0.04, confirmed=True), _iv(5, 0.10, high=0.20)]
+    assert _decide(intervals, _energy(40), NEGATIVE).code == "no_window"
+
+
+def test_unconfirmed_negative_price_is_not_charged_for():
+    # Amber Express rolls into a new interval with the last one's price as an estimate.
+    intervals = [_iv(0, -1.0, buy=-0.76), _iv(5, 0.10, high=0.20)]
+    assert _decide(intervals, _energy(40), NEGATIVE).code == "no_window"
+
+
+def test_negative_price_rule_is_off_when_the_threshold_is_not_set():
+    intervals = [_iv(0, -1.0, buy=-0.76, confirmed=True), _iv(5, 0.10, high=0.20)]
+    assert _decide(intervals, _energy(40)).code == "no_window"
+
+
+def test_negative_price_with_full_batteries_still_charges_so_they_never_discharge():
+    # The setpoint is then capped at zero by the SOC limits downstream; what matters is
+    # that the house runs from the grid rather than from the batteries.
+    intervals = [_iv(0, -1.0, buy=-0.76, confirmed=True), _iv(5, 1.07, high=1.5)]
+    d = _decide(intervals, _energy(40, full=True), NEGATIVE)
+    assert (d.action, d.code) == (ACTION_CHARGE, "charge_negative_price")
+    assert "full" in d.sentence
+
+
 def test_shortfall_with_a_dear_buy_price_holds():
     # 0.60 / 0.85 * 1.5 = 1.06 > 1.00 predicted
     d = _shortfall(0.60, predicted=1.00)

@@ -33,6 +33,7 @@ CODE_HOLD_CHARGE_TOO_DEAR = "hold_charge_too_dear"
 CODE_HOLD_CHARGE_UNECONOMIC = "hold_charge_uneconomic"
 CODE_HOLD_SOC_CEILING = "hold_soc_ceiling"
 CODE_CHARGE_SHORTFALL = "charge_shortfall"
+CODE_CHARGE_NEGATIVE_PRICE = "charge_negative_price"
 
 # Holds that keep the batteries for a spike but have no reason to stop the EMHASS plan
 # charging them.  Only buying over the maximum charge buy price (or with that setting
@@ -77,6 +78,9 @@ class PriceWindowSettings:
     # rather than charging without the one absolute guard against buying dear.
     max_charge_buy_price_unreadable: bool = False
     round_trip_efficiency: float = 0.85
+    # Charge as hard as the import limit allows while the confirmed buy price is at or
+    # under this ($/kWh), spike window or not.  None = off.
+    charge_below_buy_price: float | None = None
 
 
 @dataclass(frozen=True)
@@ -325,6 +329,30 @@ def decide_price_window(
     if not intervals or not (intervals[0].start <= now < intervals[0].end):
         return inactive(CODE_DATA_STALE, "Amber Express has no price interval covering now.")
     current = intervals[0]
+
+    # 0. Paid to import (2026-12-04: the window held at -76c with no shortfall, and the
+    # batteries carried the house).  Only a confirmed price counts: Amber Express opens
+    # each interval with the last one's price as an estimate.
+    threshold = settings.charge_below_buy_price
+    if threshold is not None and current.confirmed and current.buy <= threshold:
+        sentence = (
+            f"Charging: buying at {_money(current.buy)} is at or under the "
+            f"{_money(threshold)} charge price."
+        )
+        if energy.at_soc_ceiling:
+            sentence += " The batteries are full, so they stay idle and the grid carries the house."
+        return PriceWindowDecision(
+            action=ACTION_CHARGE,
+            code=CODE_CHARGE_NEGATIVE_PRICE,
+            sentence=sentence,
+            window_start=now,
+            window_end=current.end,
+            usable_kwh=round(max(0.0, energy.usable_kwh), 2),
+            current_sell=current.sell,
+            current_buy=current.buy,
+            current_confirmed=current.confirmed,
+            would_command_w=limits.charge_w,
+        )
 
     # 1. Find the window.
     lookahead_end = now + timedelta(hours=settings.lookahead_h)

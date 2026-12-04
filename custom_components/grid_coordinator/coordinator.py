@@ -45,6 +45,7 @@ from .const import (
     CONF_ENTITY_PW_SHADOW,
     CONF_ENTITY_SOC_MAX,
     CONF_ENTITY_SOC_MIN,
+    CONF_ENTITY_SOLAX_BATTERY_POWER,
     CONF_ENTITY_SOLAX_CAPACITY,
     CONF_ENTITY_SOLAX_CONTROL_ENABLE,
     CONF_ENTITY_SOLAX_EXPORT_DURATION,
@@ -80,6 +81,7 @@ from .const import (
     CONF_MPC_BATT_SIGN_INVERTED,
     CONF_MPC_SIGN_INVERTED,
     CONF_PLAN_STALE_MINUTES,
+    CONF_PW_CHARGE_BELOW_BUY_PRICE,
     CONF_PW_CHARGE_RATIO,
     CONF_PW_LOOKAHEAD_HOURS,
     CONF_PW_MAX_CHARGE_BUY_PRICE,
@@ -123,6 +125,7 @@ from .const import (
     DEFAULT_MPC_SIGN_INVERTED,
     DEFAULT_OVERRIDE_DURATION_MINUTES,
     DEFAULT_PLAN_STALE_MINUTES,
+    DEFAULT_PW_CHARGE_BELOW_BUY_PRICE,
     DEFAULT_PW_CHARGE_RATIO,
     DEFAULT_PW_LOOKAHEAD_HOURS,
     DEFAULT_PW_MIN_SELL_PRICE,
@@ -381,6 +384,19 @@ class GridCoordinator(DataUpdateCoordinator[CoordinatorData]):
             return None
         # float() accepts "nan"/"inf"; treat them as unreadable so they never reach the
         # Solax share maths or a rounded Solax command.
+        return value if math.isfinite(value) else None
+
+    def _read_solax_power(self) -> float | None:
+        """Solax battery power in W (+ = discharge), or None if unset or unreadable.
+        The solax_modbus sensor reads + while charging, so it is negated."""
+        entity = str(self._eid(CONF_ENTITY_SOLAX_BATTERY_POWER)).strip()
+        state = self.hass.states.get(entity) if entity else None
+        if state is None or state.state in ("unavailable", "unknown", ""):
+            return None
+        try:
+            value = -float(state.state)
+        except (ValueError, TypeError):
+            return None
         return value if math.isfinite(value) else None
 
     def _solax_shares(
@@ -668,9 +684,10 @@ class GridCoordinator(DataUpdateCoordinator[CoordinatorData]):
         value = _float_or_entity(self.hass, str(self._opt(key, default)).strip(), default)
         return value if math.isfinite(value) else default
 
-    def _pw_optional_number(self, key: str) -> float | None:
-        """Like _pw_number, but blank or unreadable means "not set"."""
-        raw = str(self._opt(key, "")).strip()
+    def _pw_optional_number(self, key: str, default: str = "") -> float | None:
+        """Like _pw_number, but blank or unreadable means "not set".  `default` is
+        used only when the option has never been saved."""
+        raw = str(self._opt(key, default)).strip()
         if not raw:
             return None
         value = _float_or_entity(self.hass, raw, float("nan"))
@@ -700,6 +717,10 @@ class GridCoordinator(DataUpdateCoordinator[CoordinatorData]):
             max_charge_buy_price_unreadable=max_buy_set and max_buy is None,
             round_trip_efficiency=self._pw_number(
                 CONF_PW_ROUND_TRIP_EFFICIENCY, DEFAULT_PW_ROUND_TRIP_EFFICIENCY
+            ),
+            # Blank or unreadable switches the rule off: no charging on a guess.
+            charge_below_buy_price=self._pw_optional_number(
+                CONF_PW_CHARGE_BELOW_BUY_PRICE, str(DEFAULT_PW_CHARGE_BELOW_BUY_PRICE)
             ),
         )
 
@@ -1074,6 +1095,16 @@ class GridCoordinator(DataUpdateCoordinator[CoordinatorData]):
             solax_cmd_now = self._solax_last_written_cmd
             voltx_done = voltx_stood >= PRICE_WINDOW_SETTLE_MAX_TICKS
             solax_low, solax_high = min(self._pw_recent[1]), max(self._pw_recent[1])
+            # A Solax that reads what it was told has arrived: it reaches a command
+            # within about 2 s (2026-12-04), so the meter can be believed for it now
+            # rather than after the minute its earlier commands would otherwise cover.
+            solax_power_raw = self._read_solax_power()
+            solax_arrived = (
+                solax_power_raw is not None
+                and abs(solax_power_raw - solax_cmd_now) <= PRICE_WINDOW_AGREE_TOLERANCE_W
+            )
+            if solax_arrived:
+                solax_low = solax_high = solax_power_raw
             if voltx_power_raw is not None:
                 voltx_low = voltx_high = voltx_power_raw
                 if not voltx_done:
@@ -1082,7 +1113,9 @@ class GridCoordinator(DataUpdateCoordinator[CoordinatorData]):
             else:
                 voltx_low, voltx_high = min(self._pw_recent[0]), max(self._pw_recent[0])
             # The meter needs a couple of ticks to show a command.
-            readings_current = min(voltx_stood, solax_stood) >= PRICE_WINDOW_SETTLE_MIN_TICKS
+            readings_current = voltx_stood >= PRICE_WINDOW_SETTLE_MIN_TICKS and (
+                solax_arrived or solax_stood >= PRICE_WINDOW_SETTLE_MIN_TICKS
+            )
 
             # In the native handoff prev_cmd is 0 while the Voltx is in fact carrying the
             # house.  Once that has stood, seed prev_cmd from the reading so the grid
@@ -1515,9 +1548,13 @@ class GridCoordinator(DataUpdateCoordinator[CoordinatorData]):
                 # smoothly and fill only the headroom that remains under the reduced ceiling —
                 # the same continuous scale-back Voltx already does via cmd_floor with tier2
                 # off, i.e. plain emhass tracking at a lower effective import limit.
-                suppress_charge = mode in (
-                    CoordinatorMode.LOAD_HEADROOM,
-                    CoordinatorMode.IMPORT_CEILING,
+                #
+                # A price window works to the import limit on purpose, so the Voltx meets
+                # the ceiling whenever the meter strays a few watts over it; suppressing
+                # there cut the Solax's whole 3 kW for a 93 W excess (2026-12-04 16:31).
+                # Its own grid clamp below trims just the excess.
+                suppress_charge = mode == CoordinatorMode.LOAD_HEADROOM or (
+                    mode == CoordinatorMode.IMPORT_CEILING and pw_action is None
                 )
                 solax_path = "tier1"
                 solax_suppress = suppress_charge
