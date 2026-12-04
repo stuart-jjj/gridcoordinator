@@ -545,6 +545,23 @@ def test_charge_fills_the_import_limit_on_the_first_tick():
     assert data.mode == CoordinatorMode.PRICE_WINDOW_CHARGE
 
 
+def test_charge_reports_the_import_it_expects_not_the_limit():
+    # The batteries can take only 6 + 3 kW, so the house imports 800 W + 9 kW, well
+    # short of the 12 kW limit the charge is allowed to reach.
+    rig = _short_rig()
+    rig.states.set(E[CONF_ENTITY_VOLTX_MAX_CHARGE], 6000)
+    data = rig.tick()
+    assert data.price_window.code == "charge_shortfall"
+    charge = -(data.voltx_command + data.solax_command)
+    assert charge == pytest.approx(9000, abs=2)
+    assert data.grid_target == pytest.approx(800 + charge, abs=2)
+    rig.settle(data)
+    data = rig.tick()  # tracking: the setpoint now moves on the meter alone
+    assert -(data.voltx_command + data.solax_command) == pytest.approx(9000, abs=2)
+    assert data.grid_target == pytest.approx(data.grid_actual, abs=2)
+    assert data.grid_target == pytest.approx(9800, abs=2)
+
+
 def test_charge_is_not_clamped_to_zero_by_grid_priority():
     rig = _short_rig(options={"grid_priority_band": 20000})
     assert rig.tick().voltx_command < -9000

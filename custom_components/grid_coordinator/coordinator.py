@@ -1053,6 +1053,9 @@ class GridCoordinator(DataUpdateCoordinator[CoordinatorData]):
         pw = self._pw_decision
         pw_action = pw.action if (pw is not None and not pw.shadow) else None
         pw_changed = False
+        # The grid target the sensor shows, when it differs from the one the controller
+        # works to (see the charge tracking branch below).
+        reported_grid_target: float | None = None
         if pw_action is not None:
             self._pw_control = True
             pw_changed = pw_action != self._pw_last_action
@@ -1143,6 +1146,13 @@ class GridCoordinator(DataUpdateCoordinator[CoordinatorData]):
                     max_discharge=pw_max_discharge,
                     max_charge=pw_max_charge,
                 )
+                if pw_action == ACTION_CHARGE:
+                    # The controller works to the import limit, which the charge may
+                    # reach but seldom does: the batteries' maximum charge binds first.
+                    # Report the import it expects instead: the uncontrolled grid power
+                    # as last seen plus the charge now asked for.
+                    voltx_seen = voltx_power_raw if voltx_power_raw is not None else self._prev_cmd
+                    reported_grid_target = min(grid_target, grid_actual + voltx_seen + solax_cmd_now - mpc_batt_cmd)
             if pw_action == ACTION_HOLD:
                 # A hold keeps the batteries for the spike; it is no reason to stop the
                 # plan charging them (ADO 333).  effective_* are still the plan's here
@@ -1607,7 +1617,7 @@ class GridCoordinator(DataUpdateCoordinator[CoordinatorData]):
         return build_coordinator_data(
             mode=mode,
             grid_actual=grid_actual,
-            grid_target=grid_target,
+            grid_target=grid_target if reported_grid_target is None else reported_grid_target,
             voltx_command=command,
             import_limit=self._import_limit,
             export_limit=self._export_limit,
