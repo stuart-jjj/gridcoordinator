@@ -64,6 +64,32 @@ Prices come from the Amber Express integration's `detailedForecast` attribute.
 - If intervals that could spike are left without energy and buying now is cheap
   enough against their predicted price, it charges at full power.
 
+### What a hold does
+
+A hold keeps the batteries for the spike: they carry the house and are not
+drained for anything else.
+
+- **An EV charging.** The car gets the solar first. The grid supplies only the
+  part of the car's draw that solar can't cover; the batteries charge only with
+  the solar the car leaves, and never discharge into the car. This suits a car
+  whose charge rate is set from the solar by someone else (e.g. Amber SmartShift,
+  which sets the car to roughly solar minus a house reserve and does not slow the
+  car to make room for the batteries). Since 2026.12.5; before, a hold put the
+  car's whole draw on the grid and gave its solar to the batteries (2026-12-22:
+  the batteries charged at 4.5 kW while the car bought 3.9 kW at 50c).
+- **An EMHASS plan that charges.** For most hold reasons (below the minimum sell
+  price, outranked, no surplus, uneconomic) a fresh plan's charge is let through,
+  so a hold doesn't freeze charging toward an SOC target. The charge never pushes
+  the grid past the import the plan itself expects (or the hold's own target, if
+  larger): a plan charging "from solar" at zero grid that the solar doesn't cover
+  is not bought at the peak price, while a plan that means to import still gets
+  its charge. Since 2026.12.6; before, it was capped only by the import limit
+  (2026-12-22: 1.1 kW bought at 47c). `hold_charge_too_dear` and
+  `hold_soc_ceiling` still block the plan's charge.
+
+The reason sensor's `plan_charge_passed_w` / `plan_charge_blocked_w` attributes
+show how much of the plan's charge a hold let through or stopped.
+
 Every decision carries a reason: `sensor.grid_coordinator_price_window_reason`
 holds a code (`export_allocated`, `hold_outranked`, `charge_shortfall`, ...) and
 its attributes hold a sentence with the figures and the per-interval working.
