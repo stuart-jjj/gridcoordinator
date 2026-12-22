@@ -20,6 +20,7 @@ from custom_components.grid_coordinator.price_window import (
     parse_load_forecast,
     split_setpoint,
     track_setpoint,
+    hold_grid_target,
     window_setpoints,
 )
 
@@ -639,6 +640,27 @@ def test_hold_setpoint_carries_the_house_at_zero_grid():
 def test_hold_setpoint_leaves_the_ev_on_the_grid():
     # 7.8 kW at the meter of which 7 kW is the car: the batteries carry the other 800 W.
     assert window_setpoints(ACTION_HOLD, grid_uncontrolled=7800.0, ev_power=7000.0, **_SP) == (7000.0, 800.0)
+
+
+def test_hold_gives_the_ev_the_solar_before_the_batteries():
+    # 2026-12-22 15:10: the car took 3.9 kW of a 4.5 kW solar surplus, leaving 600 W
+    # spare.  The hold charged the batteries with the car's solar too (-4.5 kW) and the
+    # car took 3.9 kW from the grid at 50c.  The batteries get only what is left.
+    assert window_setpoints(ACTION_HOLD, grid_uncontrolled=-600.0, ev_power=3900.0, **_SP) == (0.0, -600.0)
+
+
+def test_hold_leaves_the_batteries_idle_when_solar_covers_part_of_the_ev():
+    # 2 kW at the meter, all of it the car's (it draws 3.9 kW): the batteries neither
+    # charge with the car's solar nor discharge into the car.
+    assert window_setpoints(ACTION_HOLD, grid_uncontrolled=2000.0, ev_power=3900.0, **_SP) == (2000.0, 0.0)
+
+
+@pytest.mark.parametrize(
+    ("grid_uncontrolled", "ev_power", "expected"),
+    [(-600.0, 3900.0, 0.0), (2000.0, 3900.0, 2000.0), (7800.0, 7000.0, 7000.0), (800.0, 0.0, 0.0), (-3000.0, 0.0, 0.0)],
+)
+def test_hold_grid_target_is_the_part_of_the_ev_solar_cannot_cover(grid_uncontrolled, ev_power, expected):
+    assert hold_grid_target(grid_uncontrolled, ev_power) == expected
 
 
 # ── review fixes ──────────────────────────────────────────────────────────────
