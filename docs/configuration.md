@@ -240,6 +240,8 @@ Entity ID of a power sensor monitoring the EV charger circuit. Leave blank to di
 **`ev_charger_threshold`** (default: 500 W)
 When the EV charger draws above this level, the effective SOC floor is raised to `soc + 1%`, preventing the battery from discharging to compensate for EV load. Grid import naturally absorbs the EV load up to `import_limit`.
 
+During a price window **hold** the EV is treated differently: the car gets the solar first, the grid supplies only the part of its draw that solar can't cover, and the batteries charge only with what the car leaves (never discharging into it). See "What a hold does" in the README (since 2026.12.5).
+
 ---
 
 ### Monitored load headroom
