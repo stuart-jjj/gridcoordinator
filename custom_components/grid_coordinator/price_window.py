@@ -612,8 +612,10 @@ def window_setpoints(
     export: the batteries make up whatever the meter needs to sit at the export limit.
     charge: the batteries take everything the import limit (less any reserved
             headroom) allows.
-    hold:   the batteries carry the house and nothing else.  `ev_power` (the EV
-            charger's draw, when it is charging) stays on the grid.
+    hold:   the batteries carry the house and nothing else: the grid takes the part
+            of `ev_power` (the EV charger's draw, when it is charging) that solar
+            cannot cover, and the batteries charge only with the solar the car leaves
+            (`hold_grid_target`).
     """
     if action == ACTION_EXPORT:
         battery = min(max_discharge, grid_uncontrolled + export_limit)
@@ -623,8 +625,22 @@ def window_setpoints(
         battery = max(-max_charge, grid_uncontrolled - (import_limit - headroom_reserve))
         battery = min(max_discharge, battery)
         return grid_uncontrolled - battery, battery
-    battery = max(-max_charge, min(max_discharge, grid_uncontrolled - ev_power))
+    battery = grid_uncontrolled - hold_grid_target(grid_uncontrolled, ev_power)
+    battery = max(-max_charge, min(max_discharge, battery))
     return grid_uncontrolled - battery, battery
+
+
+def hold_grid_target(grid_uncontrolled: float, ev_power: float) -> float:
+    """The grid power a hold works to, in W: the EV's draw that solar cannot cover.
+
+    `grid_uncontrolled` (the meter with the batteries' output added back) includes the
+    car.  The car takes the solar first: the batteries never charge with solar the car
+    could have used, which put the car on the grid at the peak price (2026-12-22: the
+    batteries charged at 4.5 kW while the car drew 3.9 kW from the grid at 50c), and
+    never discharge into the car.  With no EV charging this is 0: the batteries carry
+    the house at zero grid.
+    """
+    return max(0.0, min(ev_power, grid_uncontrolled))
 
 
 def hold_with_plan_charge(

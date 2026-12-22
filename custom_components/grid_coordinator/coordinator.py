@@ -185,6 +185,7 @@ from .price_window import (
     PriceWindowLimits,
     PriceWindowSettings,
     decide_price_window,
+    hold_grid_target,
     hold_with_plan_charge,
     inactive,
     parse_amber_express,
@@ -1151,10 +1152,16 @@ class GridCoordinator(DataUpdateCoordinator[CoordinatorData]):
             else:
                 # Same action as last tick: move only on what the meter reads, and do
                 # not ask again for power that is commanded but not yet seen.
-                grid_target = {
-                    ACTION_EXPORT: -self._export_limit,
-                    ACTION_CHARGE: self._import_limit - ev_reserve,
-                }.get(pw_action, ev_power)
+                if pw_action == ACTION_EXPORT:
+                    grid_target = -self._export_limit
+                elif pw_action == ACTION_CHARGE:
+                    grid_target = self._import_limit - ev_reserve
+                else:
+                    # Hold: the car's draw that solar cannot cover (2026-12-22), from
+                    # the same estimate of the uncontrolled grid as the first tick.
+                    grid_target = hold_grid_target(
+                        min(candidates, key=lambda unc: abs(unc - ev_power)), ev_power
+                    )
                 mpc_batt_cmd = track_setpoint(
                     pw_action,
                     # From what is actually commanded, not from the last setpoint: a

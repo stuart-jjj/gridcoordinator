@@ -450,6 +450,26 @@ def test_hold_while_the_ev_charges_keeps_the_house_off_the_grid():
     assert data.mode == CoordinatorMode.PRICE_WINDOW_HOLD
 
 
+def test_hold_while_the_ev_charges_on_solar_does_not_take_its_solar():
+    # 2026-12-22 15:10-15:20: the car took 3.9 kW of solar with 600 W left over.  The
+    # hold put the car on the grid (target 3.9 kW) and charged the batteries at 4.5 kW,
+    # buying at 50c.  The batteries should take only the 600 W the car leaves.
+    rig = Rig(sell=(0.17, 10.0, 10.0), high=12.0)
+    rig.states.set(EV, 3900)
+    rig.states.set(E[CONF_ENTITY_MPC_BATT_POWER], 0)
+    _grid(rig, -600, voltx_power=0)
+    data = rig.tick()
+    assert data.price_window.action == "hold"
+    assert data.grid_target == 0
+    assert data.voltx_command + data.solax_command == pytest.approx(-600, abs=2)
+    for _ in range(8):  # the meter shows the charge; the hold stays put
+        total = data.voltx_command + data.solax_command
+        _grid(rig, -600 - total, voltx_power=data.voltx_command)
+        data = rig.tick()
+        assert data.grid_target == pytest.approx(0, abs=2)
+        assert data.voltx_command + data.solax_command == pytest.approx(-600, abs=50)
+
+
 def _plan_charge(rig, battery=-6000, grid=6800, age_s=0.0):
     """EMHASS plans to charge `battery` W (- = charge), importing `grid` W."""
     rig.states.set(E[CONF_ENTITY_MPC_BATT_POWER], battery, age_s=age_s)
