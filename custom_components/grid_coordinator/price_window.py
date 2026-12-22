@@ -654,6 +654,7 @@ def hold_with_plan_charge(
     import_limit: float,
     headroom_reserve: float,
     max_charge: float,
+    grid_expected: float | None = None,
 ) -> tuple[float, float]:
     """Return (grid_target, battery_setpoint) for a hold, letting the plan's charge through.
 
@@ -664,7 +665,10 @@ def hold_with_plan_charge(
     target rises to the plan's import, never past the import limit less the reserved
     headroom and never below the hold's own target.  The charge is bounded so that
     `grid_uncontrolled` (the house with the batteries' output added back; pass the
-    most import-heavy estimate while readings lag) stays within that limit.  Only a
+    most import-heavy estimate while readings lag) stays within the import limit, and
+    `grid_expected` (the best estimate of the same figure; defaults to
+    `grid_uncontrolled`) within the target: the batteries never import more than the
+    plan itself expected.  Only a
     charge plan is followed: an idle or discharging plan (or a stale one, zeroed)
     leaves the hold carrying the house.  A setpoint equal to the plan's charge counts
     as the plan's: tracking ticks start from what was commanded, so once the plan is
@@ -672,8 +676,18 @@ def hold_with_plan_charge(
     """
     if code not in HOLD_CODES_PASSING_PLAN_CHARGE or plan_battery >= 0 or plan_battery > setpoint:
         return grid_target, setpoint
-    battery = max(-max_charge, plan_battery, grid_uncontrolled - (import_limit - headroom_reserve))
     target = max(grid_target, min(plan_grid_target, import_limit - headroom_reserve))
+    # Never charge past that target: a plan charging "from solar" (its grid at 0) that
+    # the solar does not cover would otherwise be bought at the peak price.  The EV's
+    # draw is set by Amber from the solar, not by the meter, so charging the batteries
+    # harder never makes the car give way (2026-12-22 16:20: 1.1 kW bought at 47c).
+    expected = grid_uncontrolled if grid_expected is None else grid_expected
+    battery = max(
+        -max_charge,
+        plan_battery,
+        grid_uncontrolled - (import_limit - headroom_reserve),
+        expected - target,
+    )
     return target, min(setpoint, battery)
 
 

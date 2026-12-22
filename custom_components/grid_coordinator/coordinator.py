@@ -1210,6 +1210,9 @@ class GridCoordinator(DataUpdateCoordinator[CoordinatorData]):
                     import_limit=self._import_limit,
                     headroom_reserve=ev_reserve,
                     max_charge=pw_max_charge,
+                    # The hold's own estimate: max(candidates) overstates the house
+                    # by a lagging Solax and would cut a charge the plan does import for.
+                    grid_expected=min(candidates, key=lambda unc: abs(unc - ev_power)),
                 )
                 passed = 0.0
                 if pw.code in HOLD_CODES_PASSING_PLAN_CHARGE and effective_mpc_batt < 0 and effective_mpc_batt <= hold_setpoint:

@@ -470,6 +470,26 @@ def test_hold_while_the_ev_charges_on_solar_does_not_take_its_solar():
         assert data.voltx_command + data.solax_command == pytest.approx(-600, abs=50)
 
 
+def test_hold_does_not_buy_the_plan_charge_the_plan_expected_from_solar():
+    # 2026-12-22 16:20: the car drew what Amber left it, the house needed 600 W more
+    # from the grid, and the plan charged 1.1 kW expecting zero grid.  The hold passed
+    # the charge through and imported it at 47c.
+    rig = Rig(sell=(0.17, 10.0, 10.0), high=12.0)
+    rig.states.set(EV, 2700)
+    rig.states.set(E[CONF_ENTITY_MPC_BATT_POWER], -1100)
+    rig.states.set(E[CONF_ENTITY_MPC_GRID_POWER], 0)
+    _grid(rig, 600, voltx_power=0)
+    data = rig.tick()
+    assert data.price_window.code == "hold_below_min_price"
+    assert data.grid_target == pytest.approx(600, abs=2)
+    assert data.voltx_command + data.solax_command == pytest.approx(0, abs=2)
+    for _ in range(8):
+        total = data.voltx_command + data.solax_command
+        _grid(rig, 600 - total, voltx_power=data.voltx_command)
+        data = rig.tick()
+        assert data.voltx_command + data.solax_command == pytest.approx(0, abs=50)
+
+
 def _plan_charge(rig, battery=-6000, grid=6800, age_s=0.0):
     """EMHASS plans to charge `battery` W (- = charge), importing `grid` W."""
     rig.states.set(E[CONF_ENTITY_MPC_BATT_POWER], battery, age_s=age_s)
