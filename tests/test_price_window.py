@@ -855,3 +855,24 @@ def test_hold_keeps_carrying_the_house_for_an_idle_or_small_discharge_plan(plan_
         "hold_below_min_price", grid_target=0.0, setpoint=800.0,
         plan_grid_target=500.0, plan_battery=plan_battery, **_HOLD,
     ) == (0.0, 800.0)
+
+
+def test_hold_plan_charge_never_imports_more_than_the_plan_expects():
+    # 2026-12-22 16:20: the car (Amber, about solar less a 3 kW house reserve) left
+    # 600 W for the grid; the plan charged 1.1 kW believing the grid would sit at 0.
+    # Passing that charge through bought it at 47c.  Charge only what keeps the grid
+    # at the larger of the hold's target and the plan's own import.
+    hold = dict(_HOLD, grid_uncontrolled=600.0)
+    assert hold_with_plan_charge(
+        "hold_below_min_price", grid_target=600.0, setpoint=0.0,
+        plan_grid_target=0.0, plan_battery=-1100.0, **hold,
+    ) == (600.0, 0.0)
+
+
+def test_hold_plan_charge_takes_only_the_solar_when_the_plan_imports_nothing():
+    # 500 W of spare solar, the plan charging 1.1 kW at zero grid: take the 500 W.
+    hold = dict(_HOLD, grid_uncontrolled=-500.0)
+    assert hold_with_plan_charge(
+        "hold_below_min_price", grid_target=0.0, setpoint=-500.0,
+        plan_grid_target=0.0, plan_battery=-1100.0, **hold,
+    ) == (0.0, -500.0)
